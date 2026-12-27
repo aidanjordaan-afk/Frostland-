@@ -1,0 +1,268 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Frostland</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #b9e5f4;
+  font-family: Arial, sans-serif;
+  touch-action: none;
+  color: white;
+}
+canvas { display: block; width: 100vw; height: 100vh; }
+#hud {
+  position: fixed; top: 12px; left: 12px; right: 12px;
+  display: flex; justify-content: space-between; gap: 8px;
+  pointer-events: none;
+}
+.panel {
+  background: #102b40dd; border: 1px solid #8bd5ee;
+  border-radius: 12px; padding: 10px 13px;
+  font-size: 14px; box-shadow: 0 3px 12px #1235;
+}
+#message {
+  position: fixed; top: 75px; left: 50%;
+  transform: translateX(-50%);
+  background: #102b40dd; padding: 10px 16px;
+  border-radius: 12px; text-align: center;
+  font-size: 14px; width: max-content; max-width: 85%;
+}
+#controls {
+  position: fixed; bottom: 22px; left: 20px; right: 20px;
+  display: flex; justify-content: space-between; align-items: end;
+}
+#stick {
+  width: 112px; height: 112px; border-radius: 50%;
+  background: #183b5066; border: 3px solid #d8f5ff;
+  position: relative; touch-action: none;
+}
+#knob {
+  width: 42px; height: 42px; border-radius: 50%;
+  background: #e5faff; position: absolute;
+  left: 32px; top: 32px; box-shadow: 0 2px 8px #1238;
+}
+button {
+  border: 2px solid white; border-radius: 15px;
+  padding: 17px 22px; background: #267d9e;
+  color: white; font-weight: bold; font-size: 16px;
+}
+button:active { background: #15516d; }
+#start {
+  position: fixed; inset: 0; background: #102b40ee;
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; text-align: center; padding: 25px;
+}
+#start h1 { font-size: 48px; margin: 0; color: #bcefff; }
+#start p { max-width: 300px; line-height: 1.5; }
+#start button { margin-top: 15px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div class="panel">❄️ FROSTLAND</div>
+  <div class="panel">🪵 Wood: <span id="wood">0</span>/5</div>
+</div>
+
+<div id="message">Explore the forest and find wood!</div>
+
+<div id="controls">
+  <div id="stick"><div id="knob"></div></div>
+  <button id="gather">🪵 GATHER</button>
+</div>
+
+<div id="start">
+  <h1>FROSTLAND</h1>
+  <p>Your expedition begins here. Explore the frozen forest, collect wood and build a camp to survive.</p>
+  <p>Use the joystick to move. Press GATHER near wood.</p>
+  <button id="play">START EXPEDITION</button>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const woodText = document.getElementById("wood");
+const message = document.getElementById("message");
+
+let W, H, cameraX = 0, cameraY = 0;
+let wood = 0, built = false, started = false;
+let keys = {};
+const player = { x: 0, y: 0, speed: 3.2 };
+let trees = [];
+let logs = [];
+let joystick = { x: 0, y: 0, active: false };
+
+function resize() {
+  W = canvas.width = innerWidth * devicePixelRatio;
+  H = canvas.height = innerHeight * devicePixelRatio;
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  W = innerWidth; H = innerHeight;
+}
+addEventListener("resize", resize);
+resize();
+
+function random(min,max) { return Math.random()*(max-min)+min; }
+
+function makeWorld() {
+  trees = []; logs = [];
+  for (let i=0; i<100; i++) {
+    let x = random(-1200,1200), y = random(-1200,1200);
+    if (Math.hypot(x,y)>150)
+      trees.push({x,y,size:random(20,38)});
+  }
+  for (let i=0; i<22; i++) {
+    let x=random(-1000,1000), y=random(-1000,1000);
+    if (Math.hypot(x,y)>120) logs.push({x,y,taken:false});
+  }
+}
+makeWorld();
+
+function drawTree(x,y,size) {
+  ctx.fillStyle="#8a6a4d";
+  ctx.fillRect(x-4,y+size*.35,8,size*.6);
+  ctx.fillStyle="#174d49";
+  ctx.beginPath();
+  ctx.moveTo(x,y-size);
+  ctx.lineTo(x-size*.8,y+size*.35);
+  ctx.lineTo(x+size*.8,y+size*.35);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle="#e9fbff";
+  ctx.beginPath();
+  ctx.moveTo(x,y-size);
+  ctx.lineTo(x-size*.45,y-size*.05);
+  ctx.lineTo(x,y-size*.18);
+  ctx.lineTo(x+size*.45,y-size*.05);
+  ctx.closePath(); ctx.fill();
+}
+
+function draw() {
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle="#c9eaf5"; ctx.fillRect(0,0,W,H);
+
+  ctx.save();
+  ctx.translate(W/2-cameraX,H/2-cameraY);
+
+  // Snow patterns
+  ctx.fillStyle="#a9d8e8";
+  for(let x=-1400;x<1400;x+=100)
+    for(let y=-1400;y<1400;y+=100) {
+      ctx.beginPath(); ctx.arc(x+20,y+30,2,0,Math.PI*2); ctx.fill();
+    }
+
+  // Camp
+  if(built) {
+    ctx.fillStyle="#8b6548";
+    ctx.fillRect(-45,-35,90,70);
+    ctx.fillStyle="#4c3329";
+    ctx.beginPath(); ctx.moveTo(-55,-35); ctx.lineTo(0,-85);
+    ctx.lineTo(55,-35); ctx.closePath(); ctx.fill();
+    ctx.fillStyle="#ffd36b";
+    ctx.fillRect(-12,-10,24,30);
+  }
+
+  trees.forEach(t=>drawTree(t.x,t.y,t.size));
+
+  logs.forEach(l=>{
+    if(l.taken)return;
+    ctx.fillStyle="#815a39";
+    ctx.fillRect(l.x-13,l.y-5,26,10);
+    ctx.fillStyle="#d4a36c";
+    ctx.beginPath();ctx.arc(l.x-13,l.y,5,0,Math.PI*2);ctx.fill();
+  });
+
+  // Player
+  ctx.fillStyle="#1c4968";
+  ctx.beginPath();ctx.arc(player.x,player.y,13,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#f1fbff";
+  ctx.beginPath();ctx.arc(player.x,player.y-5,8,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#17374d";
+  ctx.fillRect(player.x-9,player.y+9,18,9);
+
+  ctx.restore();
+  requestAnimationFrame(draw);
+}
+
+function update() {
+  if(!started)return;
+  let dx=joystick.x, dy=joystick.y;
+  if(keys.ArrowLeft||keys.a)dx-=1;
+  if(keys.ArrowRight||keys.d)dx+=1;
+  if(keys.ArrowUp||keys.w)dy-=1;
+  if(keys.ArrowDown||keys.s)dy+=1;
+  let length=Math.hypot(dx,dy);
+  if(length>1){dx/=length;dy/=length;}
+  player.x+=dx*player.speed;
+  player.y+=dy*player.speed;
+  cameraX=player.x; cameraY=player.y;
+  requestAnimationFrame(update);
+}
+
+function gather() {
+  if(!started)return;
+  let nearest=null, distance=65;
+  logs.forEach(l=>{
+    if(l.taken)return;
+    let d=Math.hypot(player.x-l.x,player.y-l.y);
+    if(d<distance){nearest=l;distance=d;}
+  });
+  if(nearest) {
+    nearest.taken=true; wood++;
+    woodText.textContent=wood;
+    if(wood>=5) {
+      built=true;
+      message.textContent="🏕️ Camp built! First expedition complete!";
+    } else {
+      message.textContent="Wood collected! Find "+(5-wood)+" more.";
+    }
+  } else {
+    message.textContent="No wood nearby. Explore the forest!";
+  }
+}
+document.getElementById("gather").addEventListener("pointerdown",e=>{
+  e.preventDefault();gather();
+});
+
+const stick=document.getElementById("stick");
+const knob=document.getElementById("knob");
+function moveStick(e) {
+  const r=stick.getBoundingClientRect();
+  let x=e.clientX-(r.left+r.width/2);
+  let y=e.clientY-(r.top+r.height/2);
+  let d=Math.hypot(x,y), max=35;
+  if(d>max){x=x/d*max;y=y/d*max;}
+  joystick.x=x/max;joystick.y=y/max;
+  knob.style.transform=`translate(${x}px,${y}px)`;
+}
+stick.addEventListener("pointerdown",e=>{
+  joystick.active=true;stick.setPointerCapture(e.pointerId);moveStick(e);
+});
+stick.addEventListener("pointermove",e=>{
+  if(joystick.active)moveStick(e);
+});
+function stopStick() {
+  joystick.active=false;joystick.x=0;joystick.y=0;
+  knob.style.transform="translate(0,0)";
+}
+stick.addEventListener("pointerup",stopStick);
+stick.addEventListener("pointercancel",stopStick);
+
+addEventListener("keydown",e=>keys[e.key]=true);
+addEventListener("keyup",e=>keys[e.key]=false);
+
+document.getElementById("play").onclick=()=>{
+  started=true;
+  document.getElementById("start").style.display="none";
+  update();
+};
+
+draw();
+</script>
+</body>
+</html>
